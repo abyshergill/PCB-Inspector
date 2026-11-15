@@ -4,6 +4,7 @@ version = "2.0.0"
 edition = "2021"
 authors = ["abyshergill"]
 repository = "https://github.com/abyshergill"
+license = "MIT"
 description = "2D PCB inspection station: golden-image training, similarity inspection, PLC triggering over Ethernet"
 
 [features]
