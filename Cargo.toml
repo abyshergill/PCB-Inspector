@@ -1,0 +1,37 @@
+[package]
+name = "pcb_inspector"
+version = "2.0.0"
+edition = "2021"
+authors = ["abyshergill"]
+repository = "https://github.com/abyshergill"
+description = "2D PCB inspection station: golden-image training, similarity inspection, PLC triggering over Ethernet"
+
+[features]
+default = ["camera"]
+# Live camera support (USB/UVC via nokhwa). Disable with --no-default-features.
+camera = ["dep:nokhwa"]
+
+[dependencies]
+eframe = "0.31"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff"] }
+imageproc = { version = "0.25", default-features = false }
+ab_glyph = "0.2"
+resvg = { version = "0.45", default-features = false }
+epaint_default_fonts = "0.31"
+rxing = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+csv = "1"
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+anyhow = "1"
+thiserror = "2"
+nokhwa = { version = "0.10", optional = true, features = ["input-native"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
