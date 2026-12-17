@@ -11,6 +11,7 @@ A high-performance, desktop-based 2D Printed Circuit Board (PCB) inspection appl
 * Installation
 * Running the Application
 * Typical Workflow
+* AI-Assisted Template Setup (optional)
 * Troubleshooting Notes
 
 ## Application Architecture
@@ -25,6 +26,10 @@ PCB_Inspector/
 ├── config.py                      
 ├── requirements.txt
 ├── requirements-dev.txt           # test dependencies
+├── requirements-mcp.txt           # optional AI-assisted setup dependency (Pillow)
+├── pcb_setup.py                   # optional MCP server + draft/approve CLI for AI-assisted setup
+├── pcb_vision.py                  # optional direct vision adapters (Ollama/Claude/Gemini/OpenAI)
+├── pcb_tools.json                 # MCP tool schemas
 ├── run.sh / run_mac.command       # Linux / macOS launcher
 ├── run.bat / run.ps1              # Windows launcher
 ├── run_tests.sh / run_tests.bat   # test runners
@@ -237,7 +242,7 @@ pip install -r requirements-dev.txt
 QT_QPA_PLATFORM=offscreen python -m pytest tests
 ```
 
-The suite under `tests/` covers image normalization, template persistence, file naming, the inspection engine, the golden image builder, CSV logging, TCP/UDP triggering over loopback, and smoke tests of the Qt widgets. It needs no camera, network hardware or display.
+The suite under `tests/` covers image normalization, template persistence, file naming, the inspection engine, the golden image builder, CSV logging, TCP/UDP triggering over loopback, smoke tests of the Qt widgets, and the AI-assisted setup add-on (MCP protocol, draft/approve, provider adapters with mocks). It needs no camera, network hardware or display.
 
 ## Typical Workflow
 
@@ -246,6 +251,104 @@ The suite under `tests/` covers image normalization, template persistence, file 
 3. **Hardware Sync tab** — configure Mode 1 or Mode 2 for live production, or use Batch Testing to validate the template offline first. Use the built-in instructions and test-signal buttons to confirm connectivity.
 4. **Live Capture tab** — use Live Preview to frame the PCB, then Manual Capture or Auto Capture as needed.
 5. **Live Inspection tab** — choose the **Active Template** (the template you saved most recently is selected automatically), review Color/Algorithm views with pass/fail overlays and decoded Code Region values; start logging to record results to CSV.
+
+## AI-Assisted Template Setup (optional)
+
+An AI model can **propose** a Master Template from a photo of a known-good board: component regions, serial-code regions and trial thresholds. The AI connects through the **Model Context Protocol (MCP)**, the standard way LLM apps call local tools. An operator reviews the annotated preview and approves it, and the result is saved as a normal template in `templates/` and `golden_images/`. The AI never publishes templates, drives the camera, starts inspections or touches the PLC.
+
+### 1. Install and generate the MCP configuration
+
+From the project folder, with the virtual environment active (`run.sh` / `run.bat` create `.venv` on first launch):
+
+```bash
+pip install -r requirements-mcp.txt
+python pcb_setup.py init
+```
+
+`init` creates `ai_inbox/` and prints a ready-to-paste entry that uses your real Python executable and the absolute project path:
+
+```json
+{
+  "mcpServers": {
+    "pcb-inspector": {
+      "command": "/path/to/PCB_Inspector/.venv/bin/python",
+      "args": ["/path/to/PCB_Inspector/pcb_setup.py", "--home", "/path/to/PCB_Inspector", "serve"]
+    }
+  }
+}
+```
+
+On Windows the command is `...\.venv\Scripts\python.exe`. Always use the values `init` prints for your machine, not the example above.
+
+### 2. Connect your LLM app (MCP host)
+
+The server talks JSON-RPC over local **stdio**. The LLM app starts it as a child process, and nothing listens on the network. Use a host that supports local stdio MCP servers **and image results**. Merge the `pcb-inspector` entry into the host's existing configuration (don't overwrite other servers), then fully restart the host.
+
+| LLM app | Where to add the server |
+|---------|-------------------------|
+| **Claude Desktop** | Settings → Developer → Edit Config, which opens `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`). Paste the entry under `mcpServers`. |
+| **Claude Code** | Run the `claude mcp add` command below, then check it with `claude mcp list`. |
+| **Gemini CLI** | Add the entry under `mcpServers` in `~/.gemini/settings.json` (or `.gemini/settings.json` in the project), then run `/mcp` to check it. |
+| **LM Studio / other MCP hosts** | Paste the entry into the host's `mcpServers` JSON (LM Studio: `mcp.json`). Hosts with a form need `command`, `args` and `env` entered separately. |
+| **Ollama** | Ollama is a model runtime, not an MCP host. Run an Ollama model inside an MCP-capable host, or use the direct wizard (step 5). |
+
+Claude Code example:
+
+```bash
+claude mcp add pcb-inspector --scope user -- /path/to/.venv/bin/python /path/to/PCB_Inspector/pcb_setup.py --home /path/to/PCB_Inspector serve
+```
+
+**Check the connection.** Ask the AI: *"List the tools from pcb-inspector."* It should show `list_boards`, `view_board` and `draft_setup`. If it doesn't:
+* Make sure every path in the entry is absolute.
+* Run the exact `command` + `args` in a terminal: the server should start and wait for input (Ctrl+C to quit).
+* Check the host's MCP log, then restart the host fully.
+
+### 3. Draft a template with the AI
+
+Copy a known-good board photo into `ai_inbox/`, e.g. `good.png`. Use a simple ASCII filename, the fixed camera position, resolution and lighting, and an 8-bit RGB or grayscale PNG/JPEG with no EXIF rotation, ≤ 24 MiB and ≤ 25 MP. Only put authorized photos there: a connected AI can see and retrieve them, and cloud hosts may send them to their provider.
+
+Example request to the AI:
+
+> Use pcb-inspector to view good.png. Ask me to confirm reference quality, product, revision, side, critical parts, exclusions, serial area and limits. Propose regions for the components I identify. Show the draft overlay and summarize any uncertain placements. Do not publish or operate equipment.
+
+| MCP tool | What it does |
+|----------|--------------|
+| `list_boards` | Lists the photo filenames in `ai_inbox/` |
+| `view_board` | Returns the photo and the setup questions the AI must ask you |
+| `draft_setup` | Stages an inactive proposal in `ai_drafts/<id>/` and returns an annotated preview |
+
+There is deliberately **no publish tool**. Only the operator can publish.
+
+### 4. Review and approve
+
+Open `ai_drafts/DRAFT_ID/preview.png` at full resolution. **Cyan** boxes are components and **orange** boxes are serial-code regions. If something is wrong, ask the AI for a new draft, or edit `proposal.json` (boxes are `[left, top, right, bottom]` in 0–1000 units per axis). The preview is regenerated at approval.
+
+```bash
+python pcb_setup.py approve DRAFT_ID
+```
+
+Type the template name to confirm. Publishing never overwrites existing files, so use unique, revisioned names such as `CTRL_R2_TOP`. Then select the template in **Live Inspection → Active Template**. **Stop live triggers first:** the app auto-selects the newest template.
+
+### 5. Optional: direct provider wizard (no MCP host)
+
+Without an MCP host, the wizard calls a vision model directly:
+
+```bash
+python pcb_setup.py wizard good.png --provider ollama --model gemma3:4b
+python pcb_setup.py wizard good.png --provider claude|gemini|openai|compatible --model MODEL_ID
+```
+
+| Provider | Environment variable |
+|----------|---------------------|
+| `ollama` | none (local, `127.0.0.1:11434`) |
+| `claude` | `ANTHROPIC_API_KEY` |
+| `gemini` | `GEMINI_API_KEY` |
+| `openai` | `OPENAI_API_KEY` |
+| `compatible` (LM Studio, custom servers) | `PCB_VISION_URL` (full `chat/completions` URL), optional `PCB_VISION_KEY` |
+
+Keys come from the environment only. None are stored in source. Nothing is sent until you type `SEND`. For confidential boards, prefer a local model (Ollama, LM Studio) over cloud providers.
+
+**Before production:** validate every AI-drafted template with Batch Testing on independent labelled pass/fail images and real camera captures. A single photo can't establish production thresholds. `ai_inbox/` and `ai_drafts/` are git-ignored and hold full-size board photos, so treat them as sensitive. The add-on's tests run with the rest of the suite (`tests/test_pcb_setup.py`).
 
 ## Troubleshooting Notes
 

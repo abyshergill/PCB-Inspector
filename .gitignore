@@ -12,6 +12,8 @@ output/
 logs/
 templates/
 golden_images/
+ai_inbox/
+ai_drafts/
 
 # OS / editor
 .DS_Store

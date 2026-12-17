@@ -6,3 +6,5 @@ pyzbar>=0.1.9
 pytesseract>=0.3.10
 pytest>=8.0
 pytest-qt>=4.4
+# AI-assisted setup add-on (pcb_setup.py / MCP server)
+Pillow>=11.3
