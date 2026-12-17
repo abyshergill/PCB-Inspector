@@ -6,6 +6,13 @@ output/
 logs/
 templates/
 golden_images/
+ai_inbox/
+ai_drafts/
+
+# Python (optional AI setup wizard)
+__pycache__/
+*.py[cod]
+.pytest_cache/
 
 # OS / editor
 .DS_Store
